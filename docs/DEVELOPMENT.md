@@ -331,6 +331,39 @@ Playwright always starts its own loopback server on port 18080 and refuses to re
 
 For a restricted environment, put the Go build cache in a writable temporary directory by prefixing commands with `GOCACHE=/tmp/learnoo-go-cache`.
 
+### Mobile performance budget (issue #61)
+
+`tests/browser/performance-budget.spec.mjs` runs as part of `npm run test:browser` (and therefore in the existing CI `verify` job). It loads the representative fixture lesson (`/lesson`, `internal/rendering/fixtures/complex-numbers.json`) in a cold Chromium context at a 375 × 812 viewport with browser caching disabled and Chrome DevTools Protocol Fast 3G throttling (150 ms latency, 204,800 B/s download, 96,000 B/s upload), repeating three cold loads per run. Transferred bytes and Cumulative Layout Shift (CLS) are checked against the maximum observed across the three loads; display timings use the median to avoid single-run CI scheduling flakes.
+
+All limits live in [`tests/browser/performance-budget.json`](../tests/browser/performance-budget.json). The initial values below are proposed from the first throttled baseline (uncompressed loopback `cmd/renderer`) and await maintainer agreement on issue #61:
+
+| Metric | Measured baseline | Proposed budget | Notes |
+| --- | --- | --- | --- |
+| `bytes.total` | 391,329 B (382.2 KiB) | 430,080 B (420 KiB) | Wire bytes via CDP `Network.loadingFinished`, including the 1.6 KiB SVG diagram |
+| `bytes.html` | 5,096 B (5.0 KiB) | 8,192 B (8 KiB) | `/lesson` document |
+| `bytes.css` | 36,686 B (35.8 KiB) | 45,056 B (44 KiB) | `tokens.css`, `site.css`, `katex.min.css` |
+| `bytes.js` | 275,679 B (269.2 KiB) | 296,960 B (290 KiB) | Pinned `katex.min.js` and `math.js` |
+| `bytes.fonts` | 72,279 B (70.6 KiB) | 92,160 B (90 KiB) | Requested KaTeX `.woff2` fonts only |
+| `timing.textDisplayMs` | 708–740 ms | 1,500 ms | First Contentful Paint under Fast 3G |
+| `timing.formulasDisplayMs` | 2,504–2,525 ms | 4,000 ms | All formulas rendered, `document.fonts.ready`, painted |
+| `cls` | 0.0007 (at 375 × 812) | 0.1 | Long-term target is 0; `0.1` accommodates cross-OS font metrics if the first display formula enters the initial viewport (~0.087 measured at 375 × 1200; 0 at 375 × 667 where all formulas sit below the fold) |
+
+Run just the budget test locally without traces:
+
+```sh
+npx playwright test tests/browser/performance-budget.spec.mjs --trace off
+```
+
+Each run writes the measured breakdown to ignored `test-results/mobile-performance-budget.json` and attaches it to the Playwright report. Any exceeded metric fails the test with the metric name, measured value, and configured limit.
+
+To update a budget deliberately:
+
+1. Run the test and inspect `test-results/mobile-performance-budget.json` to understand why the metric changed (never raise a budget to hide an unintended asset or layout regression).
+2. Update `tests/browser/performance-budget.json` and the table above in the same pull request, explaining the change and linking any follow-up issue if a renderer or KaTeX optimization is needed.
+3. Re-run `npm run test:browser` (and `--repeat-each=3` on `performance-budget.spec.mjs`) to verify stability.
+
+This check uses desktop Chromium with emulated network throttling and uncompressed loopback responses; it does not replace testing on a physical phone or production compression/caching (LRN-004). The measurement helper (`tests/browser/performance-budget.mjs`) is kept separate so the authenticated reader (`tests/browser-reader/`) can reuse it once a representative reader fixture lesson is selected.
+
 ### Continuous integration
 
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs the commands above on every pull request to `develop` or `main` (including fork PRs) and on pushes to those branches. GitHub reports the check as **`verify`** under the **CI** workflow; select that check from the list when configuring branch protection rather than typing a name. It runs on Ubuntu 24.04 with Go 1.25.x and Node 22, in this order: `npm ci --ignore-scripts`, `npm run design:check`, `npm run assets`, `npm run design:contrast`, then in `web/studio` `npm ci --ignore-scripts`, `npm run typecheck`, `npm test`, `npm run build`, then `go test ./...`, `go vet ./...`, `npx playwright install --with-deps chromium`, `npm run test:browser`, `npm run test:reader`. Any failing step fails the job; no step is allowed to fail. Before `go test` it checks that `psql`, `pg_dump` and `pg_restore` (preinstalled on the runner) are available for the deployment rehearsal tests. A second job, **`image`**, builds the application `Dockerfile` (no push, no secrets) and checks that the image runs as uid 65532 and contains the server but no renderer experiment. A `postgres:16.13` service container (loopback port, trust authentication, no secret) backs the database tests; the job sets `LEARNOO_TEST_DATABASE_URL` and `LEARNOO_REQUIRE_DB_TESTS=1`, so those tests fail rather than skip if the database is unreachable.
