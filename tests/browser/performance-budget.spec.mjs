@@ -2,6 +2,13 @@ import { test, expect } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { aggregateSamples, checkBudgets, loadBudget, measureLessonLoad } from './performance-budget.mjs';
 
+const delayRoute = (pattern, delayMs) => async page => {
+  await page.route(pattern, async route => {
+    await new Promise(resolve => setTimeout(resolve, delayMs));
+    await route.continue();
+  });
+};
+
 test('fixture lesson stays within the mobile performance budget', async ({ browser, baseURL }) => {
   const config = loadBudget();
   const url = `${baseURL}${config.target}`;
@@ -49,6 +56,66 @@ test('fixture lesson stays within the mobile performance budget', async ({ brows
 
   const violations = checkBudgets(summary, config.budgets);
   expect(violations, `Mobile performance budget exceeded:\n${violations.join('\n')}`).toEqual([]);
+});
+
+test('delayed unrelated image does not inflate formulasDisplayMs while still counted in bytes', async ({ browser, baseURL }) => {
+  const config = loadBudget();
+  const url = `${baseURL}${config.target}`;
+  const fastProfile = {
+    viewport: config.profile.viewport,
+    network: { latencyMs: 0, downloadBytesPerSec: 10_000_000, uploadBytesPerSec: 10_000_000 },
+  };
+  const imageDelayMs = 1200;
+  // Make the fixture image eager in both loads so it deterministically participates
+  // in window.load without modifying application or fixture files.
+  const makeImageEager = async page => {
+    await page.route('**/lesson', async route => {
+      const response = await route.fetch();
+      const html = (await response.text()).replace(' loading="lazy"', '');
+      await route.fulfill({ response, body: html });
+    });
+  };
+
+  const baseline = await measureLessonLoad(browser, url, fastProfile, {
+    beforeNavigate: makeImageEager,
+  });
+  const withSlowImage = await measureLessonLoad(browser, url, fastProfile, {
+    beforeNavigate: async page => {
+      await makeImageEager(page);
+      await delayRoute('**/static/complex-plane.svg', imageDelayMs)(page);
+    },
+  });
+
+  expect(withSlowImage.mathErrors).toBe(0);
+  expect(withSlowImage.failedRequests).toEqual([]);
+  expect(baseline.bytes.other, 'eager fixture image must be measured in baseline').toBeGreaterThan(0);
+  expect(withSlowImage.bytes.other, 'slow image bytes must still be included after load').toBe(baseline.bytes.other);
+  expect(withSlowImage.timing.loadEventEndMs - baseline.timing.loadEventEndMs, 'slow image must actually delay window.load').toBeGreaterThanOrEqual(900);
+  expect(withSlowImage.timing.loadEventEndMs - withSlowImage.timing.formulasDisplayMs, 'formulasDisplayMs must be captured before the delayed image finishes window.load').toBeGreaterThanOrEqual(800);
+  expect(withSlowImage.timing.formulasDisplayMs, 'unrelated slow image must not delay formulasDisplayMs').toBeLessThan(baseline.timing.formulasDisplayMs + 500);
+});
+
+test('delayed math script and delayed KaTeX font each increase formulasDisplayMs', async ({ browser, baseURL }) => {
+  const config = loadBudget();
+  const url = `${baseURL}${config.target}`;
+  const fastProfile = {
+    viewport: config.profile.viewport,
+    network: { latencyMs: 0, downloadBytesPerSec: 10_000_000, uploadBytesPerSec: 10_000_000 },
+  };
+  const delayMs = 1000;
+
+  const baseline = await measureLessonLoad(browser, url, fastProfile);
+  const withSlowMathScript = await measureLessonLoad(browser, url, fastProfile, {
+    beforeNavigate: delayRoute('**/static/math.js', delayMs),
+  });
+  const withSlowKatexFont = await measureLessonLoad(browser, url, fastProfile, {
+    beforeNavigate: delayRoute('**/static/vendor/katex/fonts/KaTeX_Main-Regular.woff2', delayMs),
+  });
+
+  expect(withSlowMathScript.mathErrors).toBe(0);
+  expect(withSlowKatexFont.mathErrors).toBe(0);
+  expect(withSlowMathScript.timing.formulasDisplayMs - baseline.timing.formulasDisplayMs, 'delaying math.js must increase formulasDisplayMs').toBeGreaterThanOrEqual(750);
+  expect(withSlowKatexFont.timing.formulasDisplayMs - baseline.timing.formulasDisplayMs, 'delaying a KaTeX font must increase formulasDisplayMs').toBeGreaterThanOrEqual(750);
 });
 
 test('budget check names the metric and value when any budget is exceeded', () => {

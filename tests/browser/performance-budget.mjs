@@ -97,7 +97,7 @@ export function checkBudgets(measured, budgets) {
   return failures;
 }
 
-export async function measureLessonLoad(browser, url, profile) {
+export async function measureLessonLoad(browser, url, profile, options = {}) {
   const origin = new URL(url).origin;
   const context = await browser.newContext({ viewport: profile.viewport });
   try {
@@ -148,7 +148,17 @@ export async function measureLessonLoad(browser, url, profile) {
     await page.addInitScript(() => {
       let sessionValue = 0;
       let sessionEntries = [];
-      window.__learnooPerf = { cls: 0, fcpMs: 0, shiftCount: 0 };
+      let resolveFormulasReady;
+      const formulasReady = new Promise(resolve => { resolveFormulasReady = resolve; });
+
+      window.__learnooPerf = {
+        cls: 0,
+        fcpMs: 0,
+        formulasDisplayMs: 0,
+        shiftCount: 0,
+        formulasReady,
+      };
+
       new PerformanceObserver(list => {
         for (const entry of list.getEntries()) {
           if (entry.hadRecentInput) continue;
@@ -167,6 +177,7 @@ export async function measureLessonLoad(browser, url, profile) {
           }
         }
       }).observe({ type: 'layout-shift', buffered: true });
+
       new PerformanceObserver(list => {
         for (const entry of list.getEntries()) {
           if (entry.name === 'first-contentful-paint') {
@@ -174,21 +185,75 @@ export async function measureLessonLoad(browser, url, profile) {
           }
         }
       }).observe({ type: 'paint', buffered: true });
+
+      // Record formula readiness and paint inside the page, independent of
+      // window.load (unrelated images) and Playwright IPC round trips.
+      let paintCaptureStarted = false;
+      const isMathSettled = () => {
+        if (!window.learnooMetrics) return false;
+        const total = document.querySelectorAll('.math').length;
+        if (total === 0) return true;
+        const settled = document.querySelectorAll('.math[data-rendered="true"], .math.math-error').length;
+        return settled === total;
+      };
+
+      const startPaintCapture = () => {
+        if (paintCaptureStarted || !isMathSettled()) return false;
+        paintCaptureStarted = true;
+        (async () => {
+          // Allow one animation frame so style/layout discovers all @font-face
+          // rules referenced by the newly inserted .katex markup.
+          await new Promise(resolve => requestAnimationFrame(resolve));
+          while (true) {
+            await document.fonts.ready;
+            if (![...document.fonts].some(font => font.status === 'loading')) break;
+          }
+          // Wait for the paint commit after KaTeX markup and fonts are ready.
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          window.__learnooPerf.formulasDisplayMs = performance.now();
+          resolveFormulasReady(window.__learnooPerf.formulasDisplayMs);
+        })();
+        return true;
+      };
+
+      const watchForMath = () => {
+        if (startPaintCapture()) return;
+        const observer = new MutationObserver(() => {
+          if (startPaintCapture()) observer.disconnect();
+        });
+        observer.observe(document.documentElement, {
+          subtree: true,
+          childList: true,
+          attributes: true,
+          attributeFilter: ['data-rendered', 'class'],
+        });
+      };
+
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', watchForMath, { once: true });
+      } else {
+        watchForMath();
+      }
     });
 
+    if (options.beforeNavigate) {
+      await options.beforeNavigate(page, client);
+    }
+
+    // Wait for full document load separately so all subresources are included in byte accounting.
     await page.goto(url, { waitUntil: 'load' });
     await page.locator('.katex').first().waitFor({ state: 'visible' });
 
     const pageMetrics = await page.evaluate(async () => {
-      await document.fonts.ready;
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      const formulasDisplayMs = performance.now();
+      await window.__learnooPerf.formulasReady;
       const mathNodes = document.querySelectorAll('.math');
       const renderedMathCount = document.querySelectorAll('.math[data-rendered="true"]').length;
       const metrics = window.learnooMetrics || { mathMs: 0, formulaCount: 0, errors: -1 };
+      const nav = performance.getEntriesByType('navigation')[0];
       return {
         fcpMs: window.__learnooPerf.fcpMs,
-        formulasDisplayMs,
+        formulasDisplayMs: window.__learnooPerf.formulasDisplayMs,
+        loadEventEndMs: nav ? nav.loadEventEnd : 0,
         mathRenderMs: metrics.mathMs,
         formulaCount: metrics.formulaCount,
         mathErrors: metrics.errors,
@@ -213,6 +278,7 @@ export async function measureLessonLoad(browser, url, profile) {
       timing: {
         textDisplayMs: Math.round(pageMetrics.fcpMs),
         formulasDisplayMs: Math.round(pageMetrics.formulasDisplayMs),
+        loadEventEndMs: Math.round(pageMetrics.loadEventEndMs),
         mathRenderMs: Number(pageMetrics.mathRenderMs.toFixed(2)),
       },
       cls: Number(pageMetrics.cls.toFixed(6)),

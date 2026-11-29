@@ -333,9 +333,9 @@ For a restricted environment, put the Go build cache in a writable temporary dir
 
 ### Mobile performance budget (issue #61)
 
-`tests/browser/performance-budget.spec.mjs` runs as part of `npm run test:browser` (and therefore in the existing CI `verify` job). It loads the representative fixture lesson (`/lesson`, `internal/rendering/fixtures/complex-numbers.json`) in a cold Chromium context at a 375 × 812 viewport with browser caching disabled and Chrome DevTools Protocol Fast 3G throttling (150 ms latency, 204,800 B/s download, 96,000 B/s upload), repeating three cold loads per run. Transferred bytes and Cumulative Layout Shift (CLS) are checked against the maximum observed across the three loads; display timings use the median to avoid single-run CI scheduling flakes.
+`tests/browser/performance-budget.spec.mjs` runs as part of `npm run test:browser` (and therefore in the existing CI `verify` job). It loads the representative fixture lesson (`/lesson`, `internal/rendering/fixtures/complex-numbers.json`) in a cold Chromium context at a 375 × 812 viewport with browser caching disabled and Chrome DevTools Protocol Fast 3G throttling (150 ms latency, 204,800 B/s download, 96,000 B/s upload), repeating three cold loads per run. An in-page observer installed before navigation records First Contentful Paint (`textDisplayMs`), formula readiness/font load/paint (`formulasDisplayMs`, independent of `window.load` and Playwright round trips), and session-window Cumulative Layout Shift (`cls`), while `window.load` is awaited separately for complete byte accounting. Transferred bytes and CLS are checked against the maximum observed across the three loads; display timings use the median to avoid single-run CI scheduling flakes.
 
-All limits live in [`tests/browser/performance-budget.json`](../tests/browser/performance-budget.json). The initial values below are proposed from the first throttled baseline (uncompressed loopback `cmd/renderer`) and await maintainer agreement on issue #61:
+All limits live in [`tests/browser/performance-budget.json`](../tests/browser/performance-budget.json). The initial values below are proposed from the throttled baseline (uncompressed loopback `cmd/renderer`) and await maintainer agreement on issue #61:
 
 | Metric | Measured baseline | Proposed budget | Notes |
 | --- | --- | --- | --- |
@@ -344,8 +344,8 @@ All limits live in [`tests/browser/performance-budget.json`](../tests/browser/pe
 | `bytes.css` | 36,686 B (35.8 KiB) | 45,056 B (44 KiB) | `tokens.css`, `site.css`, `katex.min.css` |
 | `bytes.js` | 275,679 B (269.2 KiB) | 296,960 B (290 KiB) | Pinned `katex.min.js` and `math.js` |
 | `bytes.fonts` | 72,279 B (70.6 KiB) | 92,160 B (90 KiB) | Requested KaTeX `.woff2` fonts only |
-| `timing.textDisplayMs` | 708–740 ms | 1,500 ms | First Contentful Paint under Fast 3G |
-| `timing.formulasDisplayMs` | 2,504–2,525 ms | 4,000 ms | All formulas rendered, `document.fonts.ready`, painted |
+| `timing.textDisplayMs` | 692–760 ms (median ~712 ms) | 1,500 ms | First Contentful Paint under Fast 3G |
+| `timing.formulasDisplayMs` | 2,473–2,533 ms (median ~2,491 ms) | 4,000 ms | In-page timestamp after all formulas settle, `document.fonts.ready`, and paint |
 | `cls` | 0.0007 (at 375 × 812) | 0.1 | Long-term target is 0; `0.1` accommodates cross-OS font metrics if the first display formula enters the initial viewport (~0.087 measured at 375 × 1200; 0 at 375 × 667 where all formulas sit below the fold) |
 
 Run just the budget test locally without traces:
