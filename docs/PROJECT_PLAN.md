@@ -1216,7 +1216,7 @@ Required:
 
 # 18. Software Licensing
 
-Commercial use of original code and educational content is prohibited without permission, including commercial educational institutions. The [rights notice](../LICENSE.md) is interim; a complete reuse license and contributor terms are pending. External code/content acceptance is deferred while planning feedback is welcome. See [licensing status](LICENSING.md). No custom license draft is adopted.
+Commercial use of original code and educational content is prohibited without permission, including commercial educational institutions. The [rights notice](../LICENSE.md) remains effective. Proposed replacement terms, the PR acceptance rule and past merge exceptions are tracked only in [licensing status](LICENSING.md).
 
 # 19. GitHub Governance
 
@@ -1615,8 +1615,8 @@ The project maintainer should assign a responsible person and target decision da
 | Initial author/reviewer assignments    | Project lead                        | Phase 1                                   |
 | Media storage and processing           | Backend/infrastructure lead         | Phase 1                                   |
 | Deployment limits and backup policy    | Infrastructure maintainer           | Phase 1                                   |
-| Final software license                 | Project maintainer + legal reviewer | Before external code contributions        |
-| Educational contributor terms          | Project maintainer + legal reviewer | Before external educational contributions |
+| Final software license                 | Project maintainer + legal reviewer | Before routine external acceptance and public reuse |
+| Educational contributor terms          | Project maintainer + legal reviewer | Before accepting/publishing external educational material |
 | Brand identity and domain              | Project lead + designer             | Phase 1                                   |
 | Video channel permissions              | Project maintainer                  | Before external video publication         |
 | Broader community moderation policies  | Project lead + reviewers            | Phase 2                                   |
