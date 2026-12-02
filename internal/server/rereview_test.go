@@ -131,6 +131,8 @@ func TestAdminDueForReviewEndpointAuthorizationAndFilters(t *testing.T) {
 		"/api/admin/lessons/due-review?maxAgeDays=-1",
 		"/api/admin/lessons/due-review?maxAgeDays=abc",
 		"/api/admin/lessons/due-review?subject=BAD",
+		"/api/admin/lessons/due-review?subject=%zz",
+		"/api/admin/lessons/due-review?maxAgeDays=0;subject=test-math",
 	} {
 		wantStatus(t, raw, f.api(f.admin, http.MethodGet, raw, nil), http.StatusBadRequest, "invalid_request")
 	}

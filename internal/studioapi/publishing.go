@@ -322,7 +322,12 @@ func parseNonNegativeInt(s string, max int) (int, bool) {
 }
 
 func (h *Handlers) adminLessonsDueReview(w http.ResponseWriter, r *http.Request) {
-	opts, days, ok := parseDueReviewQuery(r.URL.Query())
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		badRequest(w, "Malformed query parameters.")
+		return
+	}
+	opts, days, ok := parseDueReviewQuery(query)
 	if !ok {
 		badRequest(w, "Optional query parameters, each at most once and not empty: maxAgeDays (integer 0 to 36500; 0 checks curriculum changes only) and subject (a subject code).")
 		return
