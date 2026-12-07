@@ -82,6 +82,24 @@
     ]
   },
   {
+    "name": "valid KaTeX verb literal containing unmatched braces or command text passes",
+    "source": "{\"schemaVersion\":1,\"title\":\"Test\",\"language\":\"fr\",\"status\":\"unreviewed\",\"objective\":\"Objectif.\",\"blocks\":[{\"type\":\"paragraph\",\"children\":[{\"type\":\"math\",\"text\":\"\\\\verb|{ |\"},{\"type\":\"math\",\"text\":\"\\\\verb|{|\"},{\"type\":\"math\",\"text\":\"\\\\verb*|{|\"},{\"type\":\"math\",\"text\":\"\\\\verb+\\\\href{https://example.test}{x}+\"}]}]}",
+    "expected": []
+  },
+  {
+    "name": "valid KaTeX begin and end with comments before or inside environment name passes",
+    "source": "{\"schemaVersion\":1,\"title\":\"Test\",\"language\":\"fr\",\"status\":\"unreviewed\",\"objective\":\"Objectif.\",\"blocks\":[{\"type\":\"displayMath\",\"text\":\"\\\\begin% comment\\n{matrix}x\\\\end{matrix}\"},{\"type\":\"displayMath\",\"text\":\"\\\\begin% comment\\n{matrix}x\\\\end% comment\\n{matrix}\"},{\"type\":\"displayMath\",\"text\":\"\\\\begin{mat% comment\\nrix}x\\\\end{matrix}\"}]}",
+    "expected": []
+  },
+  {
+    "name": "unterminated verb literal blocks submission",
+    "source": "{\"schemaVersion\":1,\"title\":\"Test\",\"language\":\"fr\",\"status\":\"unreviewed\",\"objective\":\"Objectif.\",\"blocks\":[{\"type\":\"paragraph\",\"children\":[{\"type\":\"math\",\"text\":\"\\\\verb|{\"},{\"type\":\"math\",\"text\":\"\\\\verb|a\\nb|\"}]}]}",
+    "expected": [
+      { "blockPath": "blocks[0].children[0]", "code": "math_invalid" },
+      { "blockPath": "blocks[0].children[1]", "code": "math_invalid" }
+    ]
+  },
+  {
     "name": "multiple completeness failures reported in document order",
     "source": "{\"schemaVersion\":1,\"title\":\"Test\",\"language\":\"fr\",\"status\":\"unreviewed\",\"objective\":\"\",\"blocks\":[{\"type\":\"exercise\",\"title\":\"Sans solution\",\"children\":[{\"type\":\"paragraph\",\"children\":[{\"type\":\"math\",\"text\":\"\\\\frac{1}{\"}]}]},{\"type\":\"image\",\"src\":\"media:9\",\"alt\":\"photo_01.png\"}]}",
     "expected": [

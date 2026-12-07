@@ -166,10 +166,68 @@ func isASCIIAlpha(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }
 
+func isTeXLineTerminator(r rune) bool {
+	return r == '\n' || r == '\r' || r == '\u2028' || r == '\u2029'
+}
+
+// skipTeXComment advances from a '%' comment start through the terminating
+// '\n' (or to len(src) if none).
+func skipTeXComment(src string, i int) int {
+	for i < len(src) && src[i] != '\n' {
+		i++
+	}
+	if i < len(src) && src[i] == '\n' {
+		i++
+	}
+	return i
+}
+
+// skipTeXTrivia advances past ASCII whitespace and '%' comments.
+func skipTeXTrivia(src string, i int) int {
+	for i < len(src) {
+		switch src[i] {
+		case ' ', '\t', '\r', '\n':
+			i++
+		case '%':
+			i = skipTeXComment(src, i)
+		default:
+			return i
+		}
+	}
+	return i
+}
+
+// scanTeXVerb consumes a KaTeX \verb or \verb* literal starting right after
+// `\verb`. Matches KaTeX's Lexer.ts rules: an optional '*' selects the starred
+// form, the immediately following code point is the delimiter, and the body
+// runs literally until the matching delimiter before any line terminator.
+func scanTeXVerb(src string, i int) (next int, ok bool) {
+	if i < len(src) && src[i] == '*' {
+		i++
+	}
+	if i >= len(src) {
+		return i, false
+	}
+	delim, size := utf8.DecodeRuneInString(src[i:])
+	i += size
+	for i < len(src) {
+		r, sz := utf8.DecodeRuneInString(src[i:])
+		if r == delim {
+			return i + sz, true
+		}
+		if isTeXLineTerminator(r) {
+			return i, false
+		}
+		i += sz
+	}
+	return i, false
+}
+
 // checkTeX performs deterministic, dependency-free TeX checks shared with
 // web/studio: non-blank source, disallowed untrusted KaTeX commands, balanced
 // group braces, no trailing lone backslash, and balanced \begin/\end
-// environments. Full KaTeX parsing in Studio can complement this once #53 lands.
+// environments (accounting for \verb/\verb* literals and % comments).
+// Full KaTeX parsing contract remains coordinated on #59 / #53.
 func checkTeX(src string) (code, msg string) {
 	if blankText.MatchString(src) {
 		return CheckMathEmpty, "This formula is empty."
@@ -182,9 +240,7 @@ func checkTeX(src string) (code, msg string) {
 	for i := 0; i < len(src); {
 		b := src[i]
 		if b == '%' {
-			for i < len(src) && src[i] != '\n' {
-				i++
-			}
+			i = skipTeXComment(src, i)
 			continue
 		}
 		if b == '\\' {
@@ -200,27 +256,38 @@ func checkTeX(src string) (code, msg string) {
 				}
 				cmd := src[i+1 : j]
 				i = j
+				if cmd == "verb" {
+					var ok bool
+					i, ok = scanTeXVerb(src, i)
+					if !ok {
+						invalid = true
+					}
+					continue
+				}
 				if untrustedTeXCommands[cmd] {
 					untrusted = true
 				}
 				if cmd == "begin" || cmd == "end" {
-					for i < len(src) && (src[i] == ' ' || src[i] == '\t' || src[i] == '\r' || src[i] == '\n') {
-						i++
-					}
+					i = skipTeXTrivia(src, i)
 					if i >= len(src) || src[i] != '{' {
 						invalid = true
 						continue
 					}
 					i++
-					start := i
+					var envBuf strings.Builder
 					for i < len(src) && src[i] != '}' && src[i] != '{' && src[i] != '\\' {
+						if src[i] == '%' {
+							i = skipTeXComment(src, i)
+							continue
+						}
+						envBuf.WriteByte(src[i])
 						i++
 					}
-					if i >= len(src) || src[i] != '}' || i == start {
+					if i >= len(src) || src[i] != '}' {
 						invalid = true
 						continue
 					}
-					env := trimBlank(src[start:i])
+					env := trimBlank(envBuf.String())
 					i++
 					if env == "" {
 						invalid = true

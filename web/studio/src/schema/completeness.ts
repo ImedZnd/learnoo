@@ -50,10 +50,50 @@ function isASCIIAlpha(code: number): boolean {
   return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
 }
 
+function isTeXLineTerminator(cp: number): boolean {
+  return cp === 0x0a || cp === 0x0d || cp === 0x2028 || cp === 0x2029;
+}
+
+function skipTeXComment(src: string, i: number): number {
+  while (i < src.length && src[i] !== '\n') i++;
+  if (i < src.length && src[i] === '\n') i++;
+  return i;
+}
+
+function skipTeXTrivia(src: string, i: number): number {
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+      i++;
+    } else if (ch === '%') {
+      i = skipTeXComment(src, i);
+    } else {
+      break;
+    }
+  }
+  return i;
+}
+
+function scanTeXVerb(src: string, i: number): { next: number; ok: boolean } {
+  if (i < src.length && src[i] === '*') i++;
+  if (i >= src.length) return { next: i, ok: false };
+  const delim = src.codePointAt(i)!;
+  i += delim > 0xffff ? 2 : 1;
+  while (i < src.length) {
+    const cp = src.codePointAt(i)!;
+    const sz = cp > 0xffff ? 2 : 1;
+    if (cp === delim) return { next: i + sz, ok: true };
+    if (isTeXLineTerminator(cp)) return { next: i, ok: false };
+    i += sz;
+  }
+  return { next: i, ok: false };
+}
+
 /**
  * Deterministic TeX checks matching internal/rendering/completeness.go checkTeX:
  * non-blank source, untrusted KaTeX commands, balanced braces, no trailing lone
- * backslash, and balanced \begin/\end environments.
+ * backslash, and balanced \begin/\end environments (accounting for \verb/\verb*
+ * literals and % comments).
  */
 function checkTeX(src: string): { code: SubmissionCheckCode; message: string } | null {
   if (BLANK.test(src)) {
@@ -67,7 +107,7 @@ function checkTeX(src: string): { code: SubmissionCheckCode; message: string } |
   for (let i = 0; i < src.length; ) {
     const ch = src[i];
     if (ch === '%') {
-      while (i < src.length && src[i] !== '\n') i++;
+      i = skipTeXComment(src, i);
       continue;
     }
     if (ch === '\\') {
@@ -81,21 +121,34 @@ function checkTeX(src: string): { code: SubmissionCheckCode; message: string } |
         while (j < src.length && isASCIIAlpha(src.charCodeAt(j))) j++;
         const cmd = src.slice(i + 1, j);
         i = j;
+        if (cmd === 'verb') {
+          const res = scanTeXVerb(src, i);
+          i = res.next;
+          if (!res.ok) invalid = true;
+          continue;
+        }
         if (UNTRUSTED_TEX.has(cmd)) untrusted = true;
         if (cmd === 'begin' || cmd === 'end') {
-          while (i < src.length && (src[i] === ' ' || src[i] === '\t' || src[i] === '\r' || src[i] === '\n')) i++;
+          i = skipTeXTrivia(src, i);
           if (i >= src.length || src[i] !== '{') {
             invalid = true;
             continue;
           }
           i++;
-          const start = i;
-          while (i < src.length && src[i] !== '}' && src[i] !== '{' && src[i] !== '\\') i++;
-          if (i >= src.length || src[i] !== '}' || i === start) {
+          let envRaw = '';
+          while (i < src.length && src[i] !== '}' && src[i] !== '{' && src[i] !== '\\') {
+            if (src[i] === '%') {
+              i = skipTeXComment(src, i);
+              continue;
+            }
+            envRaw += src[i];
+            i++;
+          }
+          if (i >= src.length || src[i] !== '}') {
             invalid = true;
             continue;
           }
-          const env = trimBlank(src.slice(start, i));
+          const env = trimBlank(envRaw);
           i++;
           if (env === '') {
             invalid = true;
