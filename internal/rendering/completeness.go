@@ -15,9 +15,6 @@ const (
 	CheckExerciseMissingSolution = "exercise_missing_solution"
 	CheckImageAltEmpty           = "image_alt_empty"
 	CheckImageAltFilename        = "image_alt_filename"
-	CheckMathEmpty               = "math_empty"
-	CheckMathUntrusted           = "math_untrusted"
-	CheckMathInvalid             = "math_invalid"
 )
 
 // SubmissionCheck is one blocking pre-submission completeness problem.
@@ -34,18 +31,6 @@ var filenameExtPattern = regexp.MustCompile(`(?i)^[A-Za-z0-9._/\\-]+\.(png|jpe?g
 // cameraNamePattern matches default camera or screenshot names without an
 // extension (for example IMG_1234, DSC0042, Screenshot_2026).
 var cameraNamePattern = regexp.MustCompile(`(?i)^(img|image|dsc|pxl|screenshot|capture|photo|scan|pic)[_-]?[0-9]+$`)
-
-// untrustedTeXCommands lists KaTeX commands refused when trust: false is set
-// (internal/rendering/static/math.js).
-var untrustedTeXCommands = map[string]bool{
-	"href":            true,
-	"url":             true,
-	"htmlId":          true,
-	"htmlClass":       true,
-	"htmlStyle":       true,
-	"htmlData":        true,
-	"includegraphics": true,
-}
 
 // CheckSubmissionCompleteness runs the pre-submission completeness checks on
 // doc and returns every failing check in deterministic document order
@@ -99,14 +84,7 @@ func CheckSubmissionCompleteness(doc Document) []SubmissionCheck {
 						Message:   "Image alternative text must describe the image, not repeat a file name.",
 					})
 				}
-			case "math", "displayMath":
-				if code, msg := checkTeX(n.Text); code != "" {
-					checks = append(checks, SubmissionCheck{
-						BlockPath: path,
-						Code:      code,
-						Message:   msg,
-					})
-				}
+
 			}
 			if len(n.Children) > 0 {
 				walk(n.Children, path)
@@ -160,179 +138,4 @@ func isFilenameAlt(alt, src string) bool {
 		return true
 	}
 	return filenameExtPattern.MatchString(trimmed) || cameraNamePattern.MatchString(trimmed)
-}
-
-func isASCIIAlpha(b byte) bool {
-	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
-}
-
-func isTeXLineTerminator(r rune) bool {
-	return r == '\n' || r == '\r' || r == '\u2028' || r == '\u2029'
-}
-
-// skipTeXComment advances from a '%' comment start through the terminating
-// '\n' (or to len(src) if none).
-func skipTeXComment(src string, i int) int {
-	for i < len(src) && src[i] != '\n' {
-		i++
-	}
-	if i < len(src) && src[i] == '\n' {
-		i++
-	}
-	return i
-}
-
-// skipTeXTrivia advances past ASCII whitespace and '%' comments.
-func skipTeXTrivia(src string, i int) int {
-	for i < len(src) {
-		switch src[i] {
-		case ' ', '\t', '\r', '\n':
-			i++
-		case '%':
-			i = skipTeXComment(src, i)
-		default:
-			return i
-		}
-	}
-	return i
-}
-
-// scanTeXVerb consumes a KaTeX \verb or \verb* literal starting right after
-// `\verb`. Matches KaTeX's Lexer.ts rules: an optional '*' selects the starred
-// form, the immediately following code point is the delimiter, and the body
-// runs literally until the matching delimiter before any line terminator.
-func scanTeXVerb(src string, i int) (next int, ok bool) {
-	if i < len(src) && src[i] == '*' {
-		i++
-	}
-	if i >= len(src) {
-		return i, false
-	}
-	delim, size := utf8.DecodeRuneInString(src[i:])
-	i += size
-	for i < len(src) {
-		r, sz := utf8.DecodeRuneInString(src[i:])
-		if r == delim {
-			return i + sz, true
-		}
-		if isTeXLineTerminator(r) {
-			return i, false
-		}
-		i += sz
-	}
-	return i, false
-}
-
-// checkTeX performs deterministic, dependency-free TeX checks shared with
-// web/studio: non-blank source, disallowed untrusted KaTeX commands, balanced
-// group braces, no trailing lone backslash, and balanced \begin/\end
-// environments (accounting for \verb/\verb* literals and % comments).
-// Full KaTeX parsing contract remains coordinated on #59 / #53.
-func checkTeX(src string) (code, msg string) {
-	if blankText.MatchString(src) {
-		return CheckMathEmpty, "This formula is empty."
-	}
-	braceDepth := 0
-	var envStack []string
-	untrusted := false
-	invalid := false
-
-	for i := 0; i < len(src); {
-		b := src[i]
-		if b == '%' {
-			i = skipTeXComment(src, i)
-			continue
-		}
-		if b == '\\' {
-			if i+1 >= len(src) {
-				invalid = true
-				break
-			}
-			next := src[i+1]
-			if isASCIIAlpha(next) {
-				j := i + 1
-				for j < len(src) && isASCIIAlpha(src[j]) {
-					j++
-				}
-				cmd := src[i+1 : j]
-				i = j
-				if cmd == "verb" {
-					var ok bool
-					i, ok = scanTeXVerb(src, i)
-					if !ok {
-						invalid = true
-					}
-					continue
-				}
-				if untrustedTeXCommands[cmd] {
-					untrusted = true
-				}
-				if cmd == "begin" || cmd == "end" {
-					i = skipTeXTrivia(src, i)
-					if i >= len(src) || src[i] != '{' {
-						invalid = true
-						continue
-					}
-					i++
-					var envBuf strings.Builder
-					for i < len(src) && src[i] != '}' && src[i] != '{' && src[i] != '\\' {
-						if src[i] == '%' {
-							i = skipTeXComment(src, i)
-							continue
-						}
-						envBuf.WriteByte(src[i])
-						i++
-					}
-					if i >= len(src) || src[i] != '}' {
-						invalid = true
-						continue
-					}
-					env := trimBlank(envBuf.String())
-					i++
-					if env == "" {
-						invalid = true
-						continue
-					}
-					if cmd == "begin" {
-						envStack = append(envStack, env)
-					} else {
-						if len(envStack) == 0 || envStack[len(envStack)-1] != env {
-							invalid = true
-						} else {
-							envStack = envStack[:len(envStack)-1]
-						}
-					}
-				}
-				continue
-			}
-			// Single control symbol (including \\, \{, \}, \%).
-			_, size := utf8.DecodeRuneInString(src[i+1:])
-			i += 1 + size
-			continue
-		}
-		if b == '{' {
-			braceDepth++
-			i++
-			continue
-		}
-		if b == '}' {
-			braceDepth--
-			if braceDepth < 0 {
-				invalid = true
-			}
-			i++
-			continue
-		}
-		i++
-	}
-	if braceDepth != 0 || len(envStack) != 0 {
-		invalid = true
-	}
-	if untrusted {
-		return CheckMathUntrusted, "This formula uses a disallowed TeX command."
-	}
-	if invalid {
-		return CheckMathInvalid, "This formula has invalid TeX syntax."
-	}
-	return "", ""
 }

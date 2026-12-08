@@ -53,7 +53,6 @@ func TestSubmitRejectsIncompleteDraftsWhileDraftSavesSucceed(t *testing.T) {
 	want := []struct{ path, code string }{
 		{"objective", rendering.CheckObjectiveEmpty},
 		{"blocks[0]", rendering.CheckExerciseMissingSolution},
-		{"blocks[0].children[0].children[0]", rendering.CheckMathInvalid},
 		{"blocks[1]", rendering.CheckImageAltFilename},
 	}
 	if len(inc.Checks) != len(want) {

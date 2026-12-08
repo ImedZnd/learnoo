@@ -11,9 +11,6 @@ export const CHECK_CODES = [
   'exercise_missing_solution',
   'image_alt_empty',
   'image_alt_filename',
-  'math_empty',
-  'math_untrusted',
-  'math_invalid',
 ] as const;
 
 export type SubmissionCheckCode = (typeof CHECK_CODES)[number];
@@ -29,7 +26,6 @@ const KNOWN_CODES = new Set<string>(CHECK_CODES);
 // Mirrors internal/rendering/completeness.go filenameExtPattern and cameraNamePattern.
 const FILENAME_EXT = /^[A-Za-z0-9._/\\-]+\.(png|jpe?g|webp|gif|svg|heic|heif|bmp|tiff?|avif)$/i;
 const CAMERA_NAME = /^(img|image|dsc|pxl|screenshot|capture|photo|scan|pic)[_-]?[0-9]+$/i;
-const UNTRUSTED_TEX = new Set(['href', 'url', 'htmlId', 'htmlClass', 'htmlStyle', 'htmlData', 'includegraphics']);
 
 const BLANK_CHARS = '[\t\n\v\f\r \u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]';
 const TRIM_BLANK = new RegExp(`^${BLANK_CHARS}+|${BLANK_CHARS}+$`, 'g');
@@ -44,148 +40,6 @@ function isFilenameAlt(alt: string, src: string): boolean {
   const trimmedSrc = trimBlank(src);
   if (trimmedSrc !== '' && trimmed.toLowerCase() === trimmedSrc.toLowerCase()) return true;
   return FILENAME_EXT.test(trimmed) || CAMERA_NAME.test(trimmed);
-}
-
-function isASCIIAlpha(code: number): boolean {
-  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
-}
-
-function isTeXLineTerminator(cp: number): boolean {
-  return cp === 0x0a || cp === 0x0d || cp === 0x2028 || cp === 0x2029;
-}
-
-function skipTeXComment(src: string, i: number): number {
-  while (i < src.length && src[i] !== '\n') i++;
-  if (i < src.length && src[i] === '\n') i++;
-  return i;
-}
-
-function skipTeXTrivia(src: string, i: number): number {
-  while (i < src.length) {
-    const ch = src[i];
-    if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
-      i++;
-    } else if (ch === '%') {
-      i = skipTeXComment(src, i);
-    } else {
-      break;
-    }
-  }
-  return i;
-}
-
-function scanTeXVerb(src: string, i: number): { next: number; ok: boolean } {
-  if (i < src.length && src[i] === '*') i++;
-  if (i >= src.length) return { next: i, ok: false };
-  const delim = src.codePointAt(i)!;
-  i += delim > 0xffff ? 2 : 1;
-  while (i < src.length) {
-    const cp = src.codePointAt(i)!;
-    const sz = cp > 0xffff ? 2 : 1;
-    if (cp === delim) return { next: i + sz, ok: true };
-    if (isTeXLineTerminator(cp)) return { next: i, ok: false };
-    i += sz;
-  }
-  return { next: i, ok: false };
-}
-
-/**
- * Deterministic TeX checks matching internal/rendering/completeness.go checkTeX:
- * non-blank source, untrusted KaTeX commands, balanced braces, no trailing lone
- * backslash, and balanced \begin/\end environments (accounting for \verb/\verb*
- * literals and % comments).
- */
-function checkTeX(src: string): { code: SubmissionCheckCode; message: string } | null {
-  if (BLANK.test(src)) {
-    return { code: 'math_empty', message: 'This formula is empty.' };
-  }
-  let braceDepth = 0;
-  const envStack: string[] = [];
-  let untrusted = false;
-  let invalid = false;
-
-  for (let i = 0; i < src.length; ) {
-    const ch = src[i];
-    if (ch === '%') {
-      i = skipTeXComment(src, i);
-      continue;
-    }
-    if (ch === '\\') {
-      if (i + 1 >= src.length) {
-        invalid = true;
-        break;
-      }
-      const nextCode = src.charCodeAt(i + 1);
-      if (isASCIIAlpha(nextCode)) {
-        let j = i + 1;
-        while (j < src.length && isASCIIAlpha(src.charCodeAt(j))) j++;
-        const cmd = src.slice(i + 1, j);
-        i = j;
-        if (cmd === 'verb') {
-          const res = scanTeXVerb(src, i);
-          i = res.next;
-          if (!res.ok) invalid = true;
-          continue;
-        }
-        if (UNTRUSTED_TEX.has(cmd)) untrusted = true;
-        if (cmd === 'begin' || cmd === 'end') {
-          i = skipTeXTrivia(src, i);
-          if (i >= src.length || src[i] !== '{') {
-            invalid = true;
-            continue;
-          }
-          i++;
-          let envRaw = '';
-          while (i < src.length && src[i] !== '}' && src[i] !== '{' && src[i] !== '\\') {
-            if (src[i] === '%') {
-              i = skipTeXComment(src, i);
-              continue;
-            }
-            envRaw += src[i];
-            i++;
-          }
-          if (i >= src.length || src[i] !== '}') {
-            invalid = true;
-            continue;
-          }
-          const env = trimBlank(envRaw);
-          i++;
-          if (env === '') {
-            invalid = true;
-            continue;
-          }
-          if (cmd === 'begin') {
-            envStack.push(env);
-          } else if (envStack.length === 0 || envStack[envStack.length - 1] !== env) {
-            invalid = true;
-          } else {
-            envStack.pop();
-          }
-        }
-        continue;
-      }
-      // Single control symbol (including \\, \{, \}, \%), advancing past a full code point.
-      const cp = src.codePointAt(i + 1);
-      i += 1 + (cp !== undefined && cp > 0xffff ? 2 : 1);
-      continue;
-    }
-    if (ch === '{') {
-      braceDepth++;
-      i++;
-      continue;
-    }
-    if (ch === '}') {
-      braceDepth--;
-      if (braceDepth < 0) invalid = true;
-      i++;
-      continue;
-    }
-    i++;
-  }
-  if (braceDepth !== 0 || envStack.length !== 0) invalid = true;
-  if (untrusted) return { code: 'math_untrusted', message: 'This formula uses a disallowed TeX command.' };
-  if (invalid) return { code: 'math_invalid', message: 'This formula has invalid TeX syntax.' };
-  return null;
 }
 
 /**
@@ -227,11 +81,7 @@ export function checkSubmissionCompleteness(doc: LessonDocument): SubmissionChec
             message: 'Image alternative text must describe the image, not repeat a file name.',
           });
         }
-      } else if (n.type === 'math' || n.type === 'displayMath') {
-        const problem = checkTeX(n.text ?? '');
-        if (problem) {
-          checks.push({ blockPath: path, code: problem.code, message: problem.message });
-        }
+
       }
       if (n.children && n.children.length > 0) walk(n.children, path);
     });
@@ -274,8 +124,6 @@ function resolveNode(doc: LessonDocument | undefined, blockPath: string): { topI
 function kindLabel(type: string | undefined, code: string): string {
   if (type === 'exercise' || code === 'exercise_missing_solution') return t('lessons.completeness.kindExercise');
   if (type === 'image' || code === 'image_alt_empty' || code === 'image_alt_filename') return t('lessons.completeness.kindImage');
-  if (type === 'displayMath') return t('lessons.completeness.kindDisplayMath');
-  if (type === 'math' || code === 'math_empty' || code === 'math_untrusted' || code === 'math_invalid') return t('lessons.completeness.kindMath');
   return t('lessons.completeness.kindBlock');
 }
 

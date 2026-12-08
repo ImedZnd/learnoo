@@ -82,14 +82,7 @@ func TestSubmissionCompletenessRepresentativeFixtures(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failure.json: decode: %v", err)
 	}
-	checks := CheckSubmissionCompleteness(doc)
-	foundMathInvalid := false
-	for _, ch := range checks {
-		if ch.Code == CheckMathInvalid {
-			foundMathInvalid = true
-		}
-	}
-	if !foundMathInvalid {
-		t.Errorf("failure.json: expected math_invalid check, got %+v", checks)
+	if checks := CheckSubmissionCompleteness(doc); len(checks) != 0 {
+		t.Errorf("formula validation is deferred; got %+v", checks)
 	}
 }

@@ -48,10 +48,8 @@ describe('describeSubmissionCheck and parseServerSubmissionChecks', () => {
     expect(messages[0]).toContain('Objectif');
     expect(messages[1]).toContain('Bloc 1');
     expect(messages[1]).toContain('Application 1');
-    expect(messages[2]).toContain('Bloc 1');
-    expect(messages[2]).toContain('TeX');
-    expect(messages[3]).toContain('Bloc 2');
-    expect(messages[3]).toContain('nom de fichier');
+    expect(messages[2]).toContain('Bloc 2');
+    expect(messages[2]).toContain('nom de fichier');
   });
 
   it('extracts structured checks from 422 incomplete server errors only', () => {
