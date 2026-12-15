@@ -31,20 +31,26 @@ function watch(page, baseURL) {
   return problems;
 }
 
-async function signIn(page, user) {
+async function signIn(page, user, lang = 'fr') {
   await expect(page).toHaveURL(/\/login\?next=/);
+  if (lang === 'ar') {
+    await page.getByLabel('البريد الإلكتروني').fill(user.email);
+    await page.getByLabel('كلمة المرور').fill(user.password);
+    await page.getByRole('button', { name: 'تسجيل الدخول' }).click();
+    return;
+  }
   await page.getByLabel('Adresse e-mail').fill(user.email);
   await page.getByLabel('Mot de passe').fill(user.password);
   await page.getByRole('button', { name: 'Se connecter' }).click();
 }
 
 /** A fresh browser context signed in as `user`, opened at `path`. */
-async function signedIn(browser, baseURL, user, { path = '/studio', viewport = desktop } = {}) {
+async function signedIn(browser, baseURL, user, { path = '/studio', viewport = desktop, lang = 'fr' } = {}) {
   const context = await browser.newContext({ baseURL, viewport });
   const page = await context.newPage();
   const problems = watch(page, baseURL);
-  await page.goto(path);
-  await signIn(page, user);
+  await page.goto(lang === 'ar' ? `/login?next=${encodeURIComponent(path)}&lang=ar` : path);
+  await signIn(page, user, lang);
   await expect(page).not.toHaveURL(/\/login/);
   return { context, page, problems };
 }
@@ -235,6 +241,88 @@ test('an administrator reviews lessons due for re-review and filters them, at 36
   await list.getByRole('link', { name: 'TEST Équations et nombres complexes' }).click();
   await expect(a.page).toHaveURL(/\/studio\/publication\//);
   await expect(a.page.getByRole('heading', { name: 'TEST Équations et nombres complexes', level: 1 })).toBeVisible();
+
+  expect(a.problems).toEqual([]);
+  await a.context.close();
+});
+
+test('an administrator reviews lessons due for re-review in Arabic (RTL), at 360px and 640px', async ({ browser, baseURL }) => {
+  const a = await signedIn(browser, baseURL, admin, { path: '/studio/admin', viewport: phone, lang: 'ar' });
+  await expect(a.page.locator('html')).toHaveAttribute('lang', 'ar');
+  await expect(a.page.locator('html')).toHaveAttribute('dir', 'rtl');
+  await a.page.getByRole('navigation', { name: 'الإدارة' }).getByRole('link', { name: 'بحاجة لمراجعة' }).click();
+  await expect(a.page).toHaveURL(/\/studio\/admin\/due-review$/);
+  await expect(a.page.getByRole('heading', { name: 'الدروس التي تحتاج إلى إعادة مراجعة', level: 1 })).toBeVisible();
+  expect(await a.page.evaluate(() => getComputedStyle(document.documentElement).direction)).toBe('rtl');
+
+  // Both seeded French and Arabic TEST Mathématiques lessons predate seedBrowserCatalogue's current edition,
+  // exercising mixed-direction titles inside the RTL Arabic interface.
+  const list = a.page.getByRole('list', { name: 'الدروس المنشورة التي تحتاج إلى إعادة مراجعة' });
+  const frHeading = list.locator('h3').filter({ hasText: 'TEST Équations et nombres complexes' });
+  await expect(frHeading.getByRole('link', { name: 'TEST Équations et nombres complexes' })).toBeVisible();
+  await expect(frHeading).toHaveAttribute('lang', 'fr');
+  await expect(frHeading).toHaveAttribute('dir', 'ltr');
+  expect(await frHeading.evaluate((el) => getComputedStyle(el).direction)).toBe('ltr');
+  const frCard = list.locator('.lesson-card').filter({ hasText: 'TEST Équations et nombres complexes' });
+  await expect(frCard).toContainText('تغيّر البرنامج');
+  await expect(frCard).toContainText('TEST رياضيات');
+  await expect(frCard).toContainText('الفرنسية');
+  await expect(frCard.getByRole('link', { name: 'الحالة والسجلّ' })).toBeVisible();
+  await expect(frCard.getByRole('link', { name: 'عرض الدرس المنشور' })).toBeVisible();
+
+  const arHeading = list.locator('h3').filter({ hasText: 'TEST درس تجريبي' });
+  await expect(arHeading.getByRole('link', { name: 'TEST درس تجريبي' })).toBeVisible();
+  await expect(arHeading).toHaveAttribute('lang', 'ar');
+  await expect(arHeading).toHaveAttribute('dir', 'rtl');
+  expect(await arHeading.evaluate((el) => getComputedStyle(el).direction)).toBe('rtl');
+  const arCard = list.locator('.lesson-card').filter({ hasText: 'TEST درس تجريبي' });
+  await expect(arCard).toContainText('تغيّر البرنامج');
+  await expect(arCard).toContainText('TEST رياضيات');
+  await expect(arCard).toContainText('العربية');
+  expect(await noOverflow(a.page)).toBe(true);
+
+  // Filters in Arabic: numeric max-age stays LTR, subject options use Arabic names with code fallback.
+  const form = a.page.getByRole('search', { name: 'تصفية الدروس التي تحتاج إلى إعادة مراجعة' });
+  const age = form.getByLabel('المدة القصوى (بالأيام)');
+  await expect(age).toHaveAttribute('dir', 'ltr');
+  const subject = form.getByLabel('المادة');
+  await expect(subject.locator('option[value=""]')).toHaveText('كل المواد');
+  await expect(subject.locator('option[value="test-math"]')).toHaveText('TEST رياضيات');
+  await expect(subject.locator('option[value="test-physique"]')).toHaveText('test-physique');
+
+  // Invalid max-age value is rejected with an inline Arabic error before calling the server.
+  await age.fill('-1');
+  await form.getByRole('button', { name: 'تصفية', exact: true }).click();
+  await expect(age).toHaveAttribute('aria-invalid', 'true');
+  await expect(age).toBeFocused();
+  await expect(a.page.locator('#due-max-age-error')).toContainText('36500');
+  expect(await noOverflow(a.page)).toBe(true);
+
+  // Curriculum-only mode (0 days) filtered to a subject without due lessons shows the Arabic empty state.
+  await age.fill('0');
+  await subject.selectOption({ value: 'test-physique' });
+  await form.getByRole('button', { name: 'تصفية', exact: true }).click();
+  await expect(a.page.getByText('لا يوجد درس منشور سبقت الموافقة عليه تغييرًا في البرنامج.')).toBeVisible();
+  expect(await noOverflow(a.page)).toBe(true);
+
+  // Filtering back to test-math shows both mixed-direction lessons with no horizontal overflow at 360px or 640px.
+  await subject.selectOption({ value: 'test-math' });
+  await form.getByRole('button', { name: 'تصفية', exact: true }).click();
+  await expect(frHeading.getByRole('link', { name: 'TEST Équations et nombres complexes' })).toBeVisible();
+  await expect(arHeading.getByRole('link', { name: 'TEST درس تجريبي' })).toBeVisible();
+  expect(await noOverflow(a.page)).toBe(true);
+  await a.page.setViewportSize({ width: 640, height: 800 });
+  expect(await noOverflow(a.page)).toBe(true);
+  await a.page.setViewportSize(phone);
+
+  // Opening the Arabic lesson keeps its RTL heading on the publication page without overflow.
+  await arHeading.getByRole('link', { name: 'TEST درس تجريبي' }).click();
+  await expect(a.page).toHaveURL(/\/studio\/publication\//);
+  const pubHeading = a.page.getByRole('heading', { name: 'TEST درس تجريبي', level: 1 });
+  await expect(pubHeading).toBeVisible();
+  await expect(pubHeading).toHaveAttribute('lang', 'ar');
+  await expect(pubHeading).toHaveAttribute('dir', 'rtl');
+  expect(await noOverflow(a.page)).toBe(true);
 
   expect(a.problems).toEqual([]);
   await a.context.close();
