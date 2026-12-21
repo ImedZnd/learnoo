@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -440,7 +441,7 @@ func TestUpgradeFromB04KeepsExistingRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(applied) == 0 || applied[len(applied)-1] != "0017_course_reading.sql" {
+	if !slices.Contains(applied, "0017_course_reading.sql") { // later migrations may follow
 		t.Fatalf("applied %v", applied)
 	}
 	if after := snapshot(); after != before {
