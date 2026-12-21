@@ -707,6 +707,9 @@ test('an uploaded image placed in the text is previewed, reviewed, published to 
   const reviewImg = rev.page.getByTestId('review-preview').getByRole('img', { name: 'Rectangle gris de test' });
   await expect(reviewImg).toHaveAttribute('src', `/api/review/media/${mediaId}`);
   await expect.poll(() => reviewImg.evaluate((img) => img.naturalWidth)).toBe(48);
+  for (const radio of await rev.page.locator('.review-checklist input[value="confirmed"]').all()) {
+    await radio.check();
+  }
   await rev.page.getByRole('button', { name: 'Approuver…' }).click();
   await rev.page.getByRole('dialog').getByRole('button', { name: 'Approuver', exact: true }).click();
   await expect(rev.page.getByText('Révision approuvée : « TEST Image intégrée »')).toBeVisible();

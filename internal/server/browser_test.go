@@ -16,6 +16,7 @@ import (
 	"github.com/hadden-me/learnoo/internal/coursetest"
 	"github.com/hadden-me/learnoo/internal/lessons"
 	"github.com/hadden-me/learnoo/internal/permissions"
+	"github.com/hadden-me/learnoo/internal/review"
 	"github.com/hadden-me/learnoo/internal/server"
 )
 
@@ -123,7 +124,7 @@ func TestBrowserReaderServer(t *testing.T) {
 		if rev, err = f.ls.Submit(context.Background(), courseAuthor.id, rev.ID, rev.Version); err != nil {
 			t.Fatal(err)
 		}
-		if rev, err = f.rs.Approve(context.Background(), f.reviewer.id, rev.ID, ""); err != nil {
+		if rev, err = f.rs.Approve(context.Background(), f.reviewer.id, rev.ID, "", review.CompleteChecklist()); err != nil {
 			t.Fatal(err)
 		}
 		f.publish(rev)
