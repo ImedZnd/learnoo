@@ -164,7 +164,7 @@ func TestReviewAuditIsAppendOnly(t *testing.T) {
 		"decisions truncated":                `TRUNCATE review_decisions`,
 		"checklist version updated":          `UPDATE review_checklist_versions SET items = ARRAY['x']`,
 		"checklist version deleted":          `DELETE FROM review_checklist_versions`,
-		"checklist version truncated":        `TRUNCATE review_checklist_versions`,
+		"checklist version truncated":        `TRUNCATE review_checklist_versions CASCADE`,
 		"audit actor changed":                fmt.Sprintf(`UPDATE publication_audit SET actor_id = %d`, e.author),
 		"audit time changed":                 `UPDATE publication_audit SET occurred_at = occurred_at - interval '1 day'`,
 		"audit deleted":                      `DELETE FROM publication_audit`,

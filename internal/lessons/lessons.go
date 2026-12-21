@@ -719,7 +719,9 @@ func loadRevision(ctx context.Context, tx pgx.Tx, id int64) (Revision, error) {
 		       r.objectives, r.prerequisites, r.content, r.schema_version, r.language, r.subject_id,
 		       r.chapter_id, r.version, r.created_at, r.updated_at, r.submitted_at,
 		       ARRAY(SELECT media_asset_id FROM revision_media WHERE revision_id = r.id ORDER BY 1),
-		       d.action, d.reviewer_id, d.comment, d.decided_at, d.checklist_version, d.checklist_answers
+		       d.action, d.reviewer_id, d.comment, d.decided_at,
+		       (to_jsonb(d)->>'checklist_version')::integer,
+		       CASE WHEN to_jsonb(d)->>'checklist_version' IS NOT NULL THEN to_jsonb(d)->'checklist_answers' END
 		  FROM lesson_revisions r LEFT JOIN review_decisions d ON d.revision_id = r.id
 		 WHERE r.id = $1`, id).Scan(&r.ID, &r.LessonID, &r.Number, &status,
 		&r.AuthorID, &r.BaseRevisionID, &r.Title, &r.Objectives, &r.Prerequisites, &r.Content,
